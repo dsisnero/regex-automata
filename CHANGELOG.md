@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+## v0.2.2
+
 - Reduce dense DFA construction allocations by reusing transition scratch and
   removing an epsilon-closure traversal whose result was used only for emptiness.
+
+On the measured lrama/Logos lexer workload, construction allocates 35.3% fewer
+GC bytes and takes 8.5% less elapsed time and 10.3% less CPU time. The generated
+native DFA bytes and retained size agree with v0.2.1.
+[Measurements and reproduction](plans/evidence/dfa-construction-allocations.md)
 
 ## v0.2.1
 
