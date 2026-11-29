@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reduce dense DFA construction allocations by reusing transition scratch and
+  removing an epsilon-closure traversal whose result was used only for emptiness.
+
 ## v0.2.1
 
 - Fix dense DFA dead-state removal so pruning preserves delayed end-of-input

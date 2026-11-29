@@ -1544,6 +1544,9 @@ module Regex::Automata::DFA
       end
       start_byte_map = StartByteMap.new(nfa.look_matcher)
 
+      # Recycle transition scratch for this build, as Rust's determinizer does.
+      # Interned ordered closures own their storage independently of this set.
+      next_set = Set(StateID).new
       while !queue.empty?
         dfa_id = queue.pop
         if ENV["LOGOS_DEBUG_DFA_BUILD"]? && @dfa_state_count % 10 == 0
@@ -1561,7 +1564,7 @@ module Regex::Automata::DFA
         # For each byte class, compute transition
         (@byte_classes.alphabet_len - 1).times do |byte_class|
           byte = @byte_classes.representative(byte_class)
-          next_set = Set(StateID).new
+          next_set.clear
           current_look_have = look_have
 
           # Look-ahead assertions based on the current byte.
@@ -1626,7 +1629,6 @@ module Regex::Automata::DFA
           next_matches = [] of PatternID
 
           saw_leftmost_match = false
-          next_set.clear
           effective_nfa_ids.each do |nfa_id|
             case nfa_state = nfa.state(nfa_id)
             when NFA::Union,
@@ -1656,10 +1658,10 @@ module Regex::Automata::DFA
             end
           end
 
-          # Compute next set closure (needed for both quit check and regular transition)
-          next_set_closure = nfa.epsilon_closure_with_look(next_set, next_look_have)
-          next_is_from_word = !next_set_closure.empty? && @nfa_has_word && ::Regex::Automata.is_word_byte(byte)
-          next_is_half_crlf = !next_set_closure.empty? && @nfa_has_crlf && byte == (nfa.is_reverse ? '\n'.ord.to_u8 : '\r'.ord.to_u8)
+          # Epsilon closure includes every seed, so it is empty exactly when
+          # next_set is empty. add_dfa_state computes the ordered closure below.
+          next_is_from_word = !next_set.empty? && @nfa_has_word && ::Regex::Automata.is_word_byte(byte)
+          next_is_half_crlf = !next_set.empty? && @nfa_has_crlf && byte == (nfa.is_reverse ? '\n'.ord.to_u8 : '\r'.ord.to_u8)
 
           # Check for quit bytes first (they overrule regex matching)
           if !@quitset.empty? && is_quit_byte_class?(byte_class)
@@ -1670,7 +1672,7 @@ module Regex::Automata::DFA
             end
             @transition_table.set_transition_by_class(@transition_table.to_state_id(dfa_id.to_i), byte_class, @transition_table.to_state_id(QUIT_STATE_ID.to_i))
           else
-            if !next_set_closure.empty? || !next_matches.empty?
+            if !next_set.empty? || !next_matches.empty?
               next_id = add_dfa_state(next_set, next_look_have, next_is_from_word, next_is_half_crlf, next_matches)
               unless processed.includes?(next_id)
                 queue << next_id

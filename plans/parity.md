@@ -53,6 +53,15 @@
   transitions, start states, and quit behavior. The patch passed 23,404
   Crystal specs locally and 253 downstream Logos specs. The pinned Rust DFA
   reader loaded the pruned automaton and confirmed the reported match cases.
+- **DFA construction allocations:** The lrama/Logos startup report is verified.
+  The builder reuses its transition set and avoids a redundant closure used only
+  to check emptiness. Ordered closure and state ownership stay in the existing
+  interning path. Measurements and verification are recorded in
+  [the construction allocation evidence](evidence/dfa-construction-allocations.md).
+  Both baseline and patch pass all 23,404 Crystal specs. The patch also passes
+  306 Logos specs, 129 lrama specs, the six-state smoke case, and all 16,848
+  pinned-Rust cross-engine comparisons. Inventory checks use the release-era
+  tooling because the installed checker requires a newer reference syntax.
 - **Dependency correction:** grouped dot translation now preserves the syntax
   terminator through `regex-syntax` commit `1623e24`. The dedicated pushed
   branch and review draft are recorded in the [Meta plan](feature-meta.md).
