@@ -42,9 +42,10 @@ that unnecessary traversal entirely and requires no NFA API change.
 
 ## Reproduction
 
-The optional harness is `scripts/bench_logos_dfa_construction.cr`. It counts
-calls to Crystal's GC allocation/reallocation entry points and reads
-`GC.stats.total_bytes`. Compilation finishes before measurement. It performs
+The optional harness is `scripts/bench_logos_dfa_construction.cr`. With
+`-Dallocation_counts`, it counts calls to Crystal's GC allocation/reallocation
+entry points. It also reads `GC.stats.total_bytes`. Omit the counting flag for
+timing runs, which report blank allocation-call fields and process CPU time. Compilation finishes before measurement. It performs
 four runs, discards run zero for warm averages, and separates repeated fresh
 construction from searches on a previously built DFA. It also emits a digest
 of all native DFA bytes and their summed `memory_usage`.
@@ -74,11 +75,11 @@ for label in ("baseline", "final"):
 PY
 CRYSTAL_PATH="$PWD/temp/lrama-issue/baseline-lib:$(crystal env CRYSTAL_PATH)" \
   CRYSTAL_CACHE_DIR="$PWD/temp/lrama-issue/cache-benchmark" \
-  crystal build --release -Duse_logos_lexer scripts/bench_logos_dfa_construction.cr \
+  crystal build --release -Duse_logos_lexer -Dallocation_counts scripts/bench_logos_dfa_construction.cr \
   -o temp/lrama-issue/baseline-measure
 CRYSTAL_PATH="$PWD/temp/lrama-issue/final-lib:$(crystal env CRYSTAL_PATH)" \
   CRYSTAL_CACHE_DIR="$PWD/temp/lrama-issue/cache-benchmark" \
-  crystal build --release -Duse_logos_lexer scripts/bench_logos_dfa_construction.cr \
+  crystal build --release -Duse_logos_lexer -Dallocation_counts scripts/bench_logos_dfa_construction.cr \
   -o temp/lrama-issue/final-measure
 ITERATIONS=10 RUNS=4 temp/lrama-issue/baseline-measure > temp/lrama-issue/baseline.csv
 ITERATIONS=10 RUNS=4 temp/lrama-issue/final-measure > temp/lrama-issue/final.csv
@@ -120,11 +121,71 @@ experiment ranged from 601–1,110 ms under a different host load. Later
 back-to-back ten-compilation runs averaged 3,166 ms for baseline and 2,061 ms
 for the scratch experiment. The final ten-compilation runs averaged 1,162 ms.
 
-Elapsed time is recorded by the harness. This loaded host produced substantial
-timing variation, so elapsed times support no latency or steady-state speedup
-claim. The allocation counters measure entry-point calls, including minor
+The initial allocation-counting runs produced substantial timing variation
+on this loaded host. Their elapsed times support no latency or steady-state
+speedup claim. The follow-up timing comparison below uses counting-disabled
+binaries and alternating runs. The allocation counters measure entry-point calls, including minor
 runtime bookkeeping. GC bytes measure collector allocation traffic. The
 reported retained DFA size covers the backing data counted by `memory_usage`.
+
+## Timing confirmation
+
+A follow-up comparison uses release binaries with allocation counting disabled.
+Both binaries use this harness and the same copied consumer and dependencies.
+The baseline uses the archived v0.2.1 sources and the final binary uses the
+production change in `05d9cbf`. Four process pairs alternate baseline/final,
+final/baseline, baseline/final, final/baseline. Each process runs four batches
+of 50 fresh lexer compilations, discards batch zero for warm averages, and
+then measures four batches of 1,000,000 warmed searches. Each variant contributes
+600 measured fresh compilations and 12 measured search batches.
+
+Wall time uses `Time.instant`; process CPU time sums the current process's
+user and system CPU from `Process.times`. This includes process GC work.
+Every process checks native DFA digest, retained DFA size and checksums. Blank
+allocation-call fields confirm that the counting methods were compiled out.
+
+| Pair and order | Baseline wall ms/build | Final wall ms/build | Baseline CPU ms/build | Final CPU ms/build |
+| --- | ---: | ---: | ---: | ---: |
+| 0, baseline first | 27.194 | 25.526 | 29.562 | 27.101 |
+| 1, final first | 28.132 | 27.344 | 30.250 | 28.137 |
+| 2, baseline first | 29.386 | 25.462 | 31.050 | 26.943 |
+| 3, final first | 30.331 | 26.972 | 32.324 | 28.331 |
+| Mean | 28.761 | 26.326 | 30.796 | 27.628 |
+
+Fresh lexer construction takes 8.5% less wall time and 10.3% less process CPU
+on this fixture. Both measures improve in every pair. The result establishes a
+construction improvement for the lrama/Logos workload. Warmed-search wall time
+varies across pairs, including a small increase in pair 2; this audit makes no
+matching-speed claim. The initial allocation-counting timings above remain a
+record of their different measurement conditions.
+
+The [timing TSV](dfa-construction-timing.tsv) records each process's warm means
+and first-batch wall/CPU times. The first batch includes 50 fresh compilations
+or 1,000,000 searches, as indicated by the `iterations` field. To reproduce
+with the dependency symlinks prepared above, compile without `-Dallocation_counts`.
+Run after both builds have finished so compilation does not overlap measurement.
+
+```bash
+CRYSTAL_PATH="$PWD/temp/lrama-issue/baseline-lib:$(crystal env CRYSTAL_PATH)" \
+  CRYSTAL_CACHE_DIR="$PWD/temp/lrama-issue/cache-speed" \
+  crystal build --release -Duse_logos_lexer scripts/bench_logos_dfa_construction.cr \
+  -o temp/lrama-issue/baseline-speed
+CRYSTAL_PATH="$PWD/temp/lrama-issue/final-lib:$(crystal env CRYSTAL_PATH)" \
+  CRYSTAL_CACHE_DIR="$PWD/temp/lrama-issue/cache-speed" \
+  crystal build --release -Duse_logos_lexer scripts/bench_logos_dfa_construction.cr \
+  -o temp/lrama-issue/final-speed
+for pair in 0 1 2 3; do
+  if [ $((pair % 2)) -eq 0 ]; then
+    order=(baseline final)
+  else
+    order=(final baseline)
+  fi
+  for variant in "${order[@]}"; do
+    ITERATIONS=50 RUNS=4 SEARCH_ITERATIONS=1000000 \
+      "temp/lrama-issue/$variant-speed" > "temp/lrama-issue/speed-$pair-$variant.csv"
+  done
+done
+```
 
 ## Correctness checks
 

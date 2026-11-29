@@ -15,25 +15,31 @@ module GC
     @@count_enabled = true
   end
 
-  def self.end_counting : Tuple(Int64, Int64)
+  def self.end_counting : Tuple(Int64?, Int64?)
     @@count_enabled = false
-    {@@alloc_calls, @@realloc_calls}
+    {% if flag?(:allocation_counts) %}
+      {@@alloc_calls, @@realloc_calls}
+    {% else %}
+      {nil, nil}
+    {% end %}
   end
 
-  def self.malloc(size : LibC::SizeT) : Void*
-    @@alloc_calls += 1 if @@count_enabled
-    previous_def
-  end
+  {% if flag?(:allocation_counts) %}
+    def self.malloc(size : LibC::SizeT) : Void*
+      @@alloc_calls += 1 if @@count_enabled
+      previous_def
+    end
 
-  def self.malloc_atomic(size : LibC::SizeT) : Void*
-    @@alloc_calls += 1 if @@count_enabled
-    previous_def
-  end
+    def self.malloc_atomic(size : LibC::SizeT) : Void*
+      @@alloc_calls += 1 if @@count_enabled
+      previous_def
+    end
 
-  def self.realloc(ptr : Void*, size : LibC::SizeT) : Void*
-    @@realloc_calls += 1 if @@count_enabled
-    previous_def
-  end
+    def self.realloc(ptr : Void*, size : LibC::SizeT) : Void*
+      @@realloc_calls += 1 if @@count_enabled
+      previous_def
+    end
+  {% end %}
 end
 
 enum Lrama::Lexer::LogosToken
@@ -44,12 +50,16 @@ end
 
 iterations = ENV.fetch("ITERATIONS", "3").to_i
 runs = ENV.fetch("RUNS", "4").to_i
+search_iterations = ENV.fetch("SEARCH_ITERATIONS", "10000").to_i
 raise "positive ITERATIONS and RUNS >= 4 required" unless iterations > 0 && runs >= 4
+raise "positive SEARCH_ITERATIONS required" unless search_iterations > 0
 
-puts "phase,run,iterations,allocation_calls,reallocation_calls,gc_bytes,elapsed_ms,checksum"
+puts "# allocation_counts=#{{{ flag?(:allocation_counts) }}}"
+puts "phase,run,iterations,allocation_calls,reallocation_calls,gc_bytes,elapsed_ms,cpu_ms,checksum"
 runs.times do |run|
   GC.collect
   bytes_before = GC.stats.total_bytes
+  cpu_started = Process.times
   GC.begin_counting
   started = Time.instant
   checksum = 0_i64
@@ -59,9 +69,11 @@ runs.times do |run|
     checksum += compiled[:pattern_prefix_dfas].sum(&.states.size)
   end
   elapsed = started.elapsed.total_milliseconds
+  cpu_finished = Process.times
+  cpu_ms = (cpu_finished.utime + cpu_finished.stime - cpu_started.utime - cpu_started.stime) * 1000
   allocs, reallocs = GC.end_counting
   bytes = GC.stats.total_bytes - bytes_before
-  puts "construction,#{run},#{iterations},#{allocs},#{reallocs},#{bytes},#{elapsed},#{checksum}"
+  puts "construction,#{run},#{iterations},#{allocs},#{reallocs},#{bytes},#{elapsed},#{cpu_ms},#{checksum}"
 end
 
 compiled = Lrama::Lexer::LogosToken.measure_build
@@ -78,16 +90,19 @@ input = Regex::Automata::Input.new("%token NUM").anchored(Regex::Automata::Ancho
 runs.times do |run|
   GC.collect
   bytes_before = GC.stats.total_bytes
+  cpu_started = Process.times
   GC.begin_counting
   checksum = 0_i64
   started = Time.instant
-  10_000.times do
+  search_iterations.times do
     matched = compiled[:dfa].try_search_fwd(input)
     raise "expected a lexer match" unless matched.is_a?(Regex::Automata::HalfMatch)
     checksum += matched.offset
   end
   elapsed = started.elapsed.total_milliseconds
+  cpu_finished = Process.times
+  cpu_ms = (cpu_finished.utime + cpu_finished.stime - cpu_started.utime - cpu_started.stime) * 1000
   allocs, reallocs = GC.end_counting
   bytes = GC.stats.total_bytes - bytes_before
-  puts "search,#{run},10000,#{allocs},#{reallocs},#{bytes},#{elapsed},#{checksum}"
+  puts "search,#{run},#{search_iterations},#{allocs},#{reallocs},#{bytes},#{elapsed},#{cpu_ms},#{checksum}"
 end
